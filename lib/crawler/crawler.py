@@ -3,36 +3,45 @@ from lib.helper.Log import *
 from lib.helper.helper import *
 from lib.core import *
 from bs4 import BeautifulSoup
-from urllib.parse import urljoin
-from multiprocessing import Process
+from urllib.parse import urljoin,urlparse,urldefrag
 
 class crawler:
 	
-	visited=[]
+	visited=set()
 	
 	@classmethod
 	def getLinks(self,base,proxy,headers,cookie):
 
 		lst=[]
 	
-		conn=session(proxy,headers,cookie)
-		text=conn.get(base).text
+		try:
+			conn=session(proxy,headers,cookie)
+			text=conn.get(base,timeout=TIMEOUT).text
+		except (requests.exceptions.RequestException,ValueError) as e:
+			Log.high("Internal error: "+str(e))
+			return lst
 		isi=BeautifulSoup(text,"html.parser")
-	
+		host=urlparse(base).netloc
+		self.visited.add(urldefrag(base)[0])
 		
 		for obj in isi.find_all("a",href=True):
-			url=obj["href"]
+			url=obj["href"].strip()
 			
+			if url == "" or url.lower().startswith(SKIP_SCHEMES):
+				continue
 			
-			if urljoin(base,url) in self.visited:
+			full=urldefrag(urljoin(base,url))[0]
+			parsed=urlparse(full)
+			
+			# Only http(s) links on the same host
+			if parsed.scheme not in ("http","https") or parsed.netloc != host:
 				continue
-
-			elif url.startswith("mailto:") or url.startswith("javascript:"):
+			
+			if full in self.visited:
 				continue
-	# :// will check if there any subdomain or any other domain but it will pass directory		
-			elif url.startswith(base) or "://" not in url :
-				lst.append(urljoin(base,url))
-				self.visited.append(urljoin(base,url))
+			
+			lst.append(full)
+			self.visited.add(full)
 			
 		return lst
 
@@ -42,12 +51,6 @@ class crawler:
 		urls=self.getLinks(base,proxy,headers,cookie)
 		
 		for url in urls:
-			if url.startswith("https://") or url.startswith("http://"):
-				p=Process(target=core.main, args=(url,proxy,headers,level,cookie,method))
-				p.start()
-				p.join()
-				if depth != 0:
-					self.crawl(url,depth-1,base,proxy,level,method,cookie)
-					
-				else:
-					break	
+			core.main(url,proxy,headers,level,cookie,method)
+			if depth > 0:
+				self.crawl(url,depth-1,proxy,headers,level,method,cookie)
